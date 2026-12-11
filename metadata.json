@@ -1,0 +1,6 @@
+{
+  "name": "CareerAI",
+  "description": "Create personalized cover letters and professional resume summaries tailored to your target job.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
