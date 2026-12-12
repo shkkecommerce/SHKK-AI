@@ -22,7 +22,7 @@ import {
   UserAccount,
 } from '../types';
 import { fileToBase64, generateApplicationPdf, readTextFile } from '../utils/pdf';
-import { triggerWebhookEvent } from '../utils/webhook';
+import { sendDirectToN8n, triggerWebhookEvent } from '../utils/webhook';
 
 const SAMPLE_RESUME = `Jordan Patel
 Senior Product Designer · San Francisco, CA
@@ -205,12 +205,96 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to generate application.');
+      const rawText = await res.text();
+      let parsedBody: Record<string, unknown> | null = null;
+      try {
+        parsedBody = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
+      } catch {
+        parsedBody = null;
       }
 
-      const generated = data as GeneratedApplication;
+      if (res.status === 404 || !parsedBody) {
+        const directResult = await sendDirectToN8n({
+          event: 'application_submitted',
+          feature: selectedFeature || 'Generate My Application',
+          section: 'studio',
+          email: email.trim(),
+          jobDescription: jobDescription.trim(),
+          resumeText: hasText ? resumeText.trim() : undefined,
+          resumeFile: hasFile && uploadedFile ? uploadedFile : undefined,
+          tone,
+        });
+
+        const directObj =
+          typeof directResult.data === 'object' && directResult.data !== null
+            ? (directResult.data as Record<string, unknown>)
+            : null;
+
+        if (
+          directResult.sent &&
+          directObj &&
+          typeof directObj.resumeSummary === 'string' &&
+          typeof directObj.coverLetter === 'string'
+        ) {
+          const generatedFromWebhook: ApplicationRecord = {
+            candidateName:
+              typeof directObj.candidateName === 'string'
+                ? directObj.candidateName
+                : user?.name || 'Applicant',
+            targetRole:
+              typeof directObj.targetRole === 'string'
+                ? directObj.targetRole
+                : 'Target Role',
+            companyName:
+              typeof directObj.companyName === 'string'
+                ? directObj.companyName
+                : '',
+            resumeSummary: directObj.resumeSummary,
+            coverLetter: directObj.coverLetter,
+            keyHighlights: Array.isArray(directObj.keyHighlights)
+              ? directObj.keyHighlights.filter(
+                  (x): x is string => typeof x === 'string'
+                )
+              : [],
+            webhookResult: directResult,
+            id: crypto.randomUUID(),
+            email: email.trim() || user?.email || '',
+            jobDescription: jobDescription.trim(),
+            resumeFileName:
+              hasFile && uploadedFile ? uploadedFile.fileName : 'Pasted Resume',
+            tone,
+            createdAt: new Date().toISOString(),
+            ownerEmail: user?.email ?? null,
+          };
+
+          onSaveRecord(generatedFromWebhook);
+          setActiveRecord(generatedFromWebhook);
+          setIsEditingCoverLetter(false);
+          return;
+        }
+
+        if (directResult.sent) {
+          setEmailSentToast(
+            'Your CV and job description were sent directly to your n8n workflow.'
+          );
+          return;
+        }
+
+        throw new Error(
+          directResult.message ||
+            'Backend API route was not found and n8n webhook could not be reached.'
+        );
+      }
+
+      if (!res.ok) {
+        const errMsg =
+          typeof parsedBody.error === 'string'
+            ? parsedBody.error
+            : `Failed to generate application (${res.status}).`;
+        throw new Error(errMsg);
+      }
+
+      const generated = parsedBody as unknown as GeneratedApplication;
       const newRecord: ApplicationRecord = {
         ...generated,
         id: crypto.randomUUID(),
@@ -511,6 +595,12 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
 
           {/* Right Output Panel */}
           <div className="lg:col-span-7 space-y-6">
+            {!activeRecord && emailSentToast && (
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/40 px-4 py-3 text-[13px] text-[#4ADE80] flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{emailSentToast}</span>
+              </div>
+            )}
             {isGenerating ? (
               <div className="bg-[#141211] rounded-2xl border border-white/12 p-7 space-y-6">
                 <div className="space-y-2.5 animate-pulse">
