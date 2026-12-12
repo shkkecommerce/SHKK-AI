@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const N8N_WEBHOOK_URL =
-  'https://n8n.hablu-programmer.com/webhook-test/job-application-assistant';
+  'https://n8n.hablu-programmer.com/webhook-test/cv';
 
 interface ResumeFilePayload {
   fileName: string;
