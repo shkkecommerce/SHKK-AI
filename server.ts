@@ -11,8 +11,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const N8N_WEBHOOK_URL =
-  process.env.N8N_WEBHOOK_URL ||
-  'https://n8n.hablu-programmer.com/webhook-test/SHKK-Application';
+  'https://n8n.hablu-programmer.com/webhook-test/job-application-assistant';
 
 interface ResumeFilePayload {
   fileName: string;
@@ -195,7 +194,7 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, webhookUrl: N8N_WEBHOOK_URL });
   });
 
   app.post('/api/webhook/event', async (req, res) => {
