@@ -62,7 +62,8 @@ async function forwardToN8nWebhook(
         : Buffer.from(payload.resumeFile.data, 'utf-8');
       const blob = new Blob([buffer], { type: payload.resumeFile.mimeType });
 
-      formData.append('resume', blob, payload.resumeFile.fileName);
+      formData.append('data', blob, payload.resumeFile.fileName);
+      formData.append('cv', blob, payload.resumeFile.fileName);
       formData.append('event', payload.event);
       formData.append('timestamp', timestamp);
       if (payload.feature) formData.append('feature', payload.feature);
@@ -108,7 +109,7 @@ async function forwardToN8nWebhook(
       parsedData = rawText;
     }
 
-    const extractedMessage =
+    const rawMessage =
       typeof parsedData === 'object' &&
       parsedData !== null &&
       'message' in parsedData &&
@@ -117,6 +118,13 @@ async function forwardToN8nWebhook(
         : response.ok
           ? 'Delivered to n8n webhook'
           : `Webhook returned HTTP ${response.status}`;
+
+    const isMissingRespondNode = rawMessage.includes(
+      'No Respond to Webhook node found'
+    );
+    const extractedMessage = isMissingRespondNode
+      ? 'Triggered n8n (set Webhook Respond to "Immediately" or add a Respond to Webhook node)'
+      : rawMessage;
 
     return {
       sent: response.ok,

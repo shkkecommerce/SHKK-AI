@@ -78,19 +78,25 @@ export default function App() {
     }, 40);
   };
 
-  const openStudio = (featureName?: string, section = 'studio') => {
+  const openStudio = (
+    featureName?: string,
+    section = 'studio',
+    shouldTriggerWebhook = false
+  ) => {
     if (featureName) {
       setSelectedFeature(featureName);
-      void triggerWebhookEvent({
-        event: 'feature_clicked',
-        feature: featureName,
-        section,
-        email:
-          user?.email ||
-          (previewEmail && previewEmail !== 'you@example.com'
-            ? previewEmail
-            : ''),
-      });
+      if (shouldTriggerWebhook) {
+        void triggerWebhookEvent({
+          event: 'feature_clicked',
+          feature: featureName,
+          section,
+          email:
+            user?.email ||
+            (previewEmail && previewEmail !== 'you@example.com'
+              ? previewEmail
+              : ''),
+        });
+      }
     }
     setActiveView('studio');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -132,7 +138,7 @@ export default function App() {
         user={user}
         historyCount={visibleHistory.length}
         onNavigateLanding={scrollToSection}
-        onOpenStudio={() => openStudio('Navbar Get Started', 'navbar')}
+        onOpenStudio={() => openStudio('Navbar Get Started', 'navbar', false)}
         onOpenLogin={() => setIsAuthOpen(true)}
         onLogout={() => setUser(null)}
       />
@@ -147,25 +153,31 @@ export default function App() {
             onChangePreviewEmail={setPreviewEmail}
             onChangePreviewJobDesc={setPreviewJobDesc}
             onSelectPreviewFile={setPreviewFile}
-            onLaunchStudio={(feature) => openStudio(feature, 'hero')}
+            onLaunchStudio={(feature) =>
+              openStudio(
+                feature,
+                'hero',
+                feature === 'Hero Generate Application'
+              )
+            }
             onScrollToHowItWorks={() => scrollToSection('how-it-works')}
           />
 
           <FeaturesSection
             onOpenStudio={(featureTitle) =>
-              openStudio(featureTitle, 'features')
+              openStudio(featureTitle, 'features', true)
             }
           />
 
           <HowItWorksSection
             onOpenStudio={(stepTitle) =>
-              openStudio(stepTitle, 'how-it-works')
+              openStudio(stepTitle, 'how-it-works', true)
             }
           />
 
           <CtaAndFooter
             onOpenStudio={(featureTitle) =>
-              openStudio(featureTitle, 'cta-banner')
+              openStudio(featureTitle, 'cta-banner', false)
             }
             onNavigateFeatures={() => scrollToSection('features')}
             onOpenLogin={() => setIsAuthOpen(true)}
