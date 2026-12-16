@@ -1,8 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, FileText, Lock } from 'lucide-react';
 import { UploadedResumeFile } from '../types';
-import { fileToBase64, readTextFile } from '../utils/pdf';
-import { triggerWebhookEvent } from '../utils/webhook';
+import { extractPdfText, fileToBase64, readTextFile } from '../utils/pdf';
 
 interface HeroSectionProps {
   previewEmail: string;
@@ -37,28 +36,26 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
     const isTxt = file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt');
     if (!isPdf && !isTxt) return;
 
+    setUploadNotice('Reading resume...');
     const data = isPdf ? await fileToBase64(file) : await readTextFile(file);
+    let extractedText = isPdf ? '' : data;
+    if (isPdf) {
+      try {
+        extractedText = await extractPdfText(file);
+      } catch {
+        extractedText = '';
+      }
+    }
+
     const uploaded: UploadedResumeFile = {
       fileName: file.name,
       fileSizeKb: Math.max(1, Math.round(file.size / 1024)),
       mimeType: isPdf ? 'application/pdf' : 'text/plain',
       data,
+      extractedText,
     };
     onSelectPreviewFile(uploaded);
-    setUploadNotice('Sending CV...');
-
-    const result = await triggerWebhookEvent({
-      event: 'cv_uploaded',
-      feature: 'Hero CV Upload',
-      section: 'hero',
-      email: previewEmail,
-      jobDescription: previewJobDesc,
-      resumeFile: uploaded,
-    });
-
-    setUploadNotice(
-      result.sent ? 'CV synced to workflow' : result.message
-    );
+    setUploadNotice(extractedText ? 'Ready' : 'Uploaded');
   };
 
   return (

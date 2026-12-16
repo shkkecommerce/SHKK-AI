@@ -182,15 +182,23 @@ export async function sendDirectToN8n(
       parsed = rawText;
     }
 
+    const parsedObj =
+      typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>)
+        : null;
+
     const rawMessage =
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      'message' in parsed &&
-      typeof (parsed as { message: unknown }).message === 'string'
-        ? (parsed as { message: string }).message
-        : res.ok
-          ? 'Delivered to n8n webhook'
-          : `n8n returned HTTP ${res.status}`;
+      parsedObj && typeof parsedObj.error === 'string' && parsedObj.error
+        ? parsedObj.error
+        : parsedObj && typeof parsedObj.message === 'string' && parsedObj.message
+          ? parsedObj.message
+          : parsedObj && typeof parsedObj.detail === 'string' && parsedObj.detail
+            ? parsedObj.detail
+            : typeof parsed === 'string' && parsed.trim()
+              ? parsed.trim().slice(0, 220)
+              : res.ok
+                ? 'Delivered to n8n webhook'
+                : `n8n returned HTTP ${res.status}`;
 
     return {
       sent: res.ok,

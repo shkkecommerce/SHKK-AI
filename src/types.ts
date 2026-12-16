@@ -5,6 +5,7 @@ export interface UploadedResumeFile {
   fileSizeKb: number;
   mimeType: string;
   data: string; // base64 for PDF, or utf-8 text
+  extractedText?: string;
 }
 
 export interface CandidateProfileFields {

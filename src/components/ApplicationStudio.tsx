@@ -21,12 +21,13 @@ import {
   UploadedResumeFile,
   UserAccount,
 } from '../types';
-import { fileToBase64, generateApplicationPdf, readTextFile } from '../utils/pdf';
 import {
-  extractN8nCvResponse,
-  sendDirectToN8n,
-  triggerWebhookEvent,
-} from '../utils/webhook';
+  extractPdfText,
+  fileToBase64,
+  generateApplicationPdf,
+  readTextFile,
+} from '../utils/pdf';
+import { extractN8nCvResponse, sendDirectToN8n } from '../utils/webhook';
 
 const SAMPLE_RESUME = `John Smith
 Senior Product Designer · New York, NY
@@ -98,7 +99,12 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
   const [uploadedFile, setUploadedFile] = useState<UploadedResumeFile | null>(
     initialUploadedFile
   );
-  const [resumeText, setResumeText] = useState('');
+  const [resumeText, setResumeText] = useState(
+    initialUploadedFile?.extractedText ||
+      (initialUploadedFile?.mimeType === 'text/plain'
+        ? initialUploadedFile.data
+        : '')
+  );
   const [jobDescription, setJobDescription] = useState(
     initialJobDescription || ''
   );
@@ -115,7 +121,11 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
     'summary' | 'letter' | 'ats_cv' | null
   >(null);
   const [emailSentToast, setEmailSentToast] = useState<string | null>(null);
-  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(
+    initialUploadedFile?.extractedText
+      ? `Text extracted (${initialUploadedFile.extractedText.length.toLocaleString()} chars)`
+      : null
+  );
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -139,40 +149,42 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
     }
 
     try {
+      setUploadStatus('Extracting text...');
       const data = isPdf ? await fileToBase64(file) : await readTextFile(file);
+      let extractedText = isPdf ? '' : data.trim();
+
+      if (isPdf) {
+        try {
+          extractedText = await extractPdfText(file);
+        } catch {
+          extractedText = '';
+        }
+      }
+
       const uploaded: UploadedResumeFile = {
         fileName: file.name,
         fileSizeKb: Math.max(1, Math.round(file.size / 1024)),
         mimeType: isPdf ? 'application/pdf' : 'text/plain',
         data,
+        extractedText,
       };
       setUploadedFile(uploaded);
-      if (!isPdf) {
-        setResumeText(data);
+      if (extractedText) {
+        setResumeText(extractedText);
       }
       setResumeMode('file');
-      setUploadStatus('Sending CV to workflow...');
 
-      const webhookRes = await triggerWebhookEvent({
-        event: 'cv_uploaded',
-        feature: selectedFeature || 'Studio CV Upload',
-        section: 'studio',
-        fullName: fullName.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        location: location.trim(),
-        linkedin: linkedin.trim(),
-        portfolio: portfolio.trim(),
-        language,
-        jobDescription: jobDescription.trim(),
-        resumeText: !isPdf ? data : resumeText.trim(),
-        resumeFile: uploaded,
-      });
-
-      setUploadStatus(
-        webhookRes.sent ? 'Synced with workflow' : webhookRes.message
-      );
+      if (extractedText.length >= 20) {
+        setUploadStatus(
+          `Text extracted (${extractedText.length.toLocaleString()} chars)`
+        );
+      } else if (isPdf) {
+        setUploadStatus('PDF uploaded (scanned/low text — paste text if needed)');
+      } else {
+        setUploadStatus('Ready');
+      }
     } catch {
+      setUploadStatus(null);
       setErrorMsg('Unable to read the selected resume file.');
     }
   };
@@ -213,10 +225,11 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
     setIsGenerating(true);
 
     try {
-      const effectiveResumeText =
-        hasFile && uploadedFile?.mimeType === 'text/plain'
-          ? uploadedFile.data
-          : resumeText.trim();
+      const effectiveResumeText = hasFile
+        ? uploadedFile?.extractedText?.trim() ||
+          (uploadedFile?.mimeType === 'text/plain' ? uploadedFile.data.trim() : '') ||
+          resumeText.trim()
+        : resumeText.trim();
 
       const payload: Record<string, unknown> = {
         full_name: fullName.trim(),
@@ -255,6 +268,12 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
       }
 
       if (res.status === 404 || !parsedBody) {
+        if (!effectiveResumeText) {
+          throw new Error(
+            "Could not extract selectable text from this PDF. Please switch to 'Paste Text' and paste your resume."
+          );
+        }
+
         const directResult = await sendDirectToN8n({
           event: 'application_submitted',
           feature: selectedFeature || 'Generate My Application',
