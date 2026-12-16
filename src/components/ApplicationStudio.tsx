@@ -22,10 +22,14 @@ import {
   UserAccount,
 } from '../types';
 import { fileToBase64, generateApplicationPdf, readTextFile } from '../utils/pdf';
-import { sendDirectToN8n, triggerWebhookEvent } from '../utils/webhook';
+import {
+  extractN8nCvResponse,
+  sendDirectToN8n,
+  triggerWebhookEvent,
+} from '../utils/webhook';
 
-const SAMPLE_RESUME = `Jordan Patel
-Senior Product Designer · San Francisco, CA
+const SAMPLE_RESUME = `John Smith
+Senior Product Designer · New York, NY
 
 Experience
 Lead Product Designer, Northstar Cloud (2022–Present)
@@ -41,6 +45,17 @@ Skills
 Product Strategy, Design Systems, Interaction Design, Figma, Prototyping, User Research, Accessibility (WCAG AA)`;
 
 const SAMPLE_JOB_DESCRIPTION = `Senior Product Designer — We're looking for a systems-minded product designer to lead our core workspace experience. You will partner closely with product management and engineering to simplify complex B2B workflows, evolve our design system, and ship intuitive, accessible interfaces from discovery through launch.`;
+
+const LANGUAGE_OPTIONS = [
+  'English',
+  'Bengali',
+  'Spanish',
+  'French',
+  'German',
+  'Arabic',
+  'Hindi',
+  'Portuguese',
+];
 
 interface ApplicationStudioProps {
   user: UserAccount | null;
@@ -71,7 +86,14 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [fullName, setFullName] = useState(user?.name || '');
   const [email, setEmail] = useState(user?.email || initialEmail || '');
+  const [phone, setPhone] = useState('');
+  const [location, setLocation] = useState('');
+  const [linkedin, setLinkedin] = useState('');
+  const [portfolio, setPortfolio] = useState('');
+  const [language, setLanguage] = useState('English');
+
   const [resumeMode, setResumeMode] = useState<'file' | 'text'>('file');
   const [uploadedFile, setUploadedFile] = useState<UploadedResumeFile | null>(
     initialUploadedFile
@@ -89,7 +111,9 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
     history[0] ?? null
   );
   const [isEditingCoverLetter, setIsEditingCoverLetter] = useState(false);
-  const [copiedField, setCopiedField] = useState<'summary' | 'letter' | null>(null);
+  const [copiedField, setCopiedField] = useState<
+    'summary' | 'letter' | 'ats_cv' | null
+  >(null);
   const [emailSentToast, setEmailSentToast] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
 
@@ -123,6 +147,9 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
         data,
       };
       setUploadedFile(uploaded);
+      if (!isPdf) {
+        setResumeText(data);
+      }
       setResumeMode('file');
       setUploadStatus('Sending CV to workflow...');
 
@@ -130,8 +157,15 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
         event: 'cv_uploaded',
         feature: selectedFeature || 'Studio CV Upload',
         section: 'studio',
+        fullName: fullName.trim(),
         email: email.trim(),
+        phone: phone.trim(),
+        location: location.trim(),
+        linkedin: linkedin.trim(),
+        portfolio: portfolio.trim(),
+        language,
         jobDescription: jobDescription.trim(),
+        resumeText: !isPdf ? data : resumeText.trim(),
         resumeFile: uploaded,
       });
 
@@ -147,12 +181,13 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
     setErrorMsg(null);
     setResumeMode('text');
     setResumeText(SAMPLE_RESUME);
-    if (!jobDescription.trim()) {
-      setJobDescription(SAMPLE_JOB_DESCRIPTION);
-    }
-    if (!email.trim()) {
-      setEmail('jordan.patel@example.com');
-    }
+    if (!fullName.trim()) setFullName('John Smith');
+    if (!email.trim()) setEmail('john@example.com');
+    if (!phone.trim()) setPhone('+123456789');
+    if (!location.trim()) setLocation('New York');
+    if (!linkedin.trim()) setLinkedin('https://linkedin.com/in/john');
+    if (!portfolio.trim()) setPortfolio('https://johnportfolio.com');
+    if (!jobDescription.trim()) setJobDescription(SAMPLE_JOB_DESCRIPTION);
   };
 
   const handleGenerate = async (e: React.FormEvent) => {
@@ -178,25 +213,31 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
     setIsGenerating(true);
 
     try {
+      const effectiveResumeText =
+        hasFile && uploadedFile?.mimeType === 'text/plain'
+          ? uploadedFile.data
+          : resumeText.trim();
+
       const payload: Record<string, unknown> = {
+        full_name: fullName.trim(),
         email: email.trim(),
-        jobDescription: jobDescription.trim(),
+        phone: phone.trim(),
+        location: location.trim(),
+        linkedin: linkedin.trim(),
+        portfolio: portfolio.trim(),
+        language,
+        job_description: jobDescription.trim(),
+        resume_text: effectiveResumeText,
         tone,
         feature: selectedFeature || 'Generate My Application',
       };
 
-      if (hasFile && uploadedFile) {
-        if (uploadedFile.mimeType === 'text/plain') {
-          payload.resumeText = uploadedFile.data;
-        } else {
-          payload.resumeFile = {
-            fileName: uploadedFile.fileName,
-            mimeType: uploadedFile.mimeType,
-            data: uploadedFile.data,
-          };
-        }
-      } else {
-        payload.resumeText = resumeText.trim();
+      if (hasFile && uploadedFile && uploadedFile.mimeType === 'application/pdf') {
+        payload.resumeFile = {
+          fileName: uploadedFile.fileName,
+          mimeType: uploadedFile.mimeType,
+          data: uploadedFile.data,
+        };
       }
 
       const res = await fetch('/api/generate-application', {
@@ -218,47 +259,51 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
           event: 'application_submitted',
           feature: selectedFeature || 'Generate My Application',
           section: 'studio',
+          fullName: fullName.trim(),
           email: email.trim(),
+          phone: phone.trim(),
+          location: location.trim(),
+          linkedin: linkedin.trim(),
+          portfolio: portfolio.trim(),
+          language,
           jobDescription: jobDescription.trim(),
-          resumeText: hasText ? resumeText.trim() : undefined,
+          resumeText: effectiveResumeText,
           resumeFile: hasFile && uploadedFile ? uploadedFile : undefined,
           tone,
         });
 
-        const directObj =
-          typeof directResult.data === 'object' && directResult.data !== null
-            ? (directResult.data as Record<string, unknown>)
-            : null;
+        const parsedN8n = directResult.sent
+          ? extractN8nCvResponse(directResult.data)
+          : null;
 
         if (
-          directResult.sent &&
-          directObj &&
-          typeof directObj.resumeSummary === 'string' &&
-          typeof directObj.coverLetter === 'string'
+          parsedN8n &&
+          (parsedN8n.atsCvText ||
+            parsedN8n.coverLetter ||
+            parsedN8n.resumeSummary)
         ) {
           const generatedFromWebhook: ApplicationRecord = {
             candidateName:
-              typeof directObj.candidateName === 'string'
-                ? directObj.candidateName
-                : user?.name || 'Applicant',
-            targetRole:
-              typeof directObj.targetRole === 'string'
-                ? directObj.targetRole
-                : 'Target Role',
-            companyName:
-              typeof directObj.companyName === 'string'
-                ? directObj.companyName
-                : '',
-            resumeSummary: directObj.resumeSummary,
-            coverLetter: directObj.coverLetter,
-            keyHighlights: Array.isArray(directObj.keyHighlights)
-              ? directObj.keyHighlights.filter(
-                  (x): x is string => typeof x === 'string'
-                )
-              : [],
+              parsedN8n.candidateName ||
+              fullName.trim() ||
+              user?.name ||
+              'Applicant',
+            targetRole: parsedN8n.targetRole || 'Target Role',
+            companyName: parsedN8n.companyName || '',
+            resumeSummary: parsedN8n.resumeSummary || '',
+            coverLetter: parsedN8n.coverLetter || '',
+            atsCvText: parsedN8n.atsCvText,
+            atsAnalysis: parsedN8n.atsAnalysis,
+            keyHighlights: parsedN8n.keyHighlights || [],
             webhookResult: directResult,
             id: crypto.randomUUID(),
+            fullName: fullName.trim(),
             email: email.trim() || user?.email || '',
+            phone: phone.trim(),
+            location: location.trim(),
+            linkedin: linkedin.trim(),
+            portfolio: portfolio.trim(),
+            language,
             jobDescription: jobDescription.trim(),
             resumeFileName:
               hasFile && uploadedFile ? uploadedFile.fileName : 'Pasted Resume',
@@ -275,7 +320,7 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
 
         if (directResult.sent) {
           setEmailSentToast(
-            'Your CV and job description were sent directly to your n8n workflow.'
+            'Your CV, profile details, and job description were sent directly to your n8n workflow.'
           );
           return;
         }
@@ -297,8 +342,15 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
       const generated = parsedBody as unknown as GeneratedApplication;
       const newRecord: ApplicationRecord = {
         ...generated,
+        candidateName: fullName.trim() || generated.candidateName,
         id: crypto.randomUUID(),
+        fullName: fullName.trim(),
         email: email.trim() || user?.email || '',
+        phone: phone.trim(),
+        location: location.trim(),
+        linkedin: linkedin.trim(),
+        portfolio: portfolio.trim(),
+        language,
         jobDescription: jobDescription.trim(),
         resumeFileName:
           hasFile && uploadedFile ? uploadedFile.fileName : 'Pasted Resume',
@@ -321,7 +373,10 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
     }
   };
 
-  const handleCopy = async (text: string, field: 'summary' | 'letter') => {
+  const handleCopy = async (
+    text: string,
+    field: 'summary' | 'letter' | 'ats_cv'
+  ) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
@@ -337,7 +392,12 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
       targetRole: record.targetRole,
       companyName: record.companyName,
       email: record.email,
+      phone: record.phone,
+      location: record.location,
+      linkedin: record.linkedin,
+      portfolio: record.portfolio,
       resumeSummary: record.resumeSummary,
+      atsCvText: record.atsCvText,
       coverLetter: record.coverLetter,
     });
   };
@@ -404,7 +464,7 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
                   New Application
                 </h2>
                 <p className="text-[12.5px] text-[#A8A19A] mt-0.5">
-                  Upload your resume and paste the target role details.
+                  Add your details, resume, and target role.
                 </p>
               </div>
               <button
@@ -416,22 +476,131 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
               </button>
             </div>
 
-            {/* Email Input */}
+            {/* Candidate Profile Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label
+                  htmlFor="studio-full-name"
+                  className="block text-[12px] font-medium text-[#D6D0C9] mb-1.5"
+                >
+                  Full Name
+                </label>
+                <input
+                  id="studio-full-name"
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="John Smith"
+                  className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3 py-2 text-[13px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="studio-email"
+                  className="block text-[12px] font-medium text-[#D6D0C9] mb-1.5"
+                >
+                  Email
+                </label>
+                <input
+                  id="studio-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="john@example.com"
+                  className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3 py-2 text-[13px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="studio-phone"
+                  className="block text-[12px] font-medium text-[#D6D0C9] mb-1.5"
+                >
+                  Phone
+                </label>
+                <input
+                  id="studio-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+123456789"
+                  className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3 py-2 text-[13px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="studio-location"
+                  className="block text-[12px] font-medium text-[#D6D0C9] mb-1.5"
+                >
+                  Location
+                </label>
+                <input
+                  id="studio-location"
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="New York"
+                  className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3 py-2 text-[13px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="studio-linkedin"
+                  className="block text-[12px] font-medium text-[#D6D0C9] mb-1.5"
+                >
+                  LinkedIn
+                </label>
+                <input
+                  id="studio-linkedin"
+                  type="url"
+                  value={linkedin}
+                  onChange={(e) => setLinkedin(e.target.value)}
+                  placeholder="https://linkedin.com/in/john"
+                  className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3 py-2 text-[13px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="studio-portfolio"
+                  className="block text-[12px] font-medium text-[#D6D0C9] mb-1.5"
+                >
+                  Portfolio
+                </label>
+                <input
+                  id="studio-portfolio"
+                  type="url"
+                  value={portfolio}
+                  onChange={(e) => setPortfolio(e.target.value)}
+                  placeholder="https://johnportfolio.com"
+                  className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3 py-2 text-[13px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors"
+                />
+              </div>
+            </div>
+
+            {/* Output Language */}
             <div>
               <label
-                htmlFor="studio-email"
-                className="block text-[12.5px] font-medium text-[#D6D0C9] mb-1.5"
+                htmlFor="studio-language"
+                className="block text-[12px] font-medium text-[#D6D0C9] mb-1.5"
               >
-                Delivery Email
+                Language
               </label>
-              <input
-                id="studio-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3.5 py-2.5 text-[13.5px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors"
-              />
+              <select
+                id="studio-language"
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+                className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3 py-2 text-[13px] text-[#F5F3F0] focus:outline-none focus:border-[#E2A06B] transition-colors"
+              >
+                {LANGUAGE_OPTIONS.map((lang) => (
+                  <option key={lang} value={lang} className="bg-[#141211]">
+                    {lang}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Resume Source Toggle + Input */}
@@ -516,7 +685,7 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
                   rows={5}
                   value={resumeText}
                   onChange={(e) => setResumeText(e.target.value)}
-                  placeholder="Paste your resume text here..."
+                  placeholder="Candidate full resume text..."
                   className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3.5 py-2.5 text-[13px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors leading-relaxed"
                 />
               )}
@@ -532,10 +701,10 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
               </label>
               <textarea
                 id="studio-job-desc"
-                rows={5}
+                rows={4}
                 value={jobDescription}
                 onChange={(e) => setJobDescription(e.target.value)}
-                placeholder="Paste the full job description or role requirements..."
+                placeholder="Full job description..."
                 className="w-full rounded-lg border border-white/12 bg-[#0C0B0A] px-3.5 py-2.5 text-[13px] text-[#F5F3F0] placeholder:text-[#6E6862] focus:outline-none focus:border-[#E2A06B] transition-colors leading-relaxed"
               />
             </div>
@@ -637,7 +806,8 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
                         : ''}
                     </h2>
                     <p className="text-[12px] text-[#A8A19A] mt-0.5">
-                      Prepared for {activeRecord.candidateName} ·{' '}
+                      Prepared for {activeRecord.candidateName}
+                      {activeRecord.language ? ` · ${activeRecord.language}` : ''} ·{' '}
                       <span className="tabular-nums">
                         {new Date(activeRecord.createdAt).toLocaleDateString(
                           undefined,
@@ -689,61 +859,20 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
 
                 <div className="p-6 space-y-6">
                   {/* Resume Summary */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <h3 className="text-[12.5px] font-semibold text-[#E2A06B]">
-                        Professional Resume Summary
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopy(activeRecord.resumeSummary, 'summary')
-                        }
-                        className="inline-flex items-center gap-1 text-[12px] font-medium text-[#A8A19A] hover:text-[#F5F3F0] transition-colors cursor-pointer"
-                      >
-                        {copiedField === 'summary' ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-[#4ADE80]" />
-                            <span className="text-[#4ADE80]">Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-[#0C0B0A] p-4 text-[13.5px] leading-[1.65] text-[#E6E1DB]">
-                      {activeRecord.resumeSummary}
-                    </div>
-                  </div>
-
-                  {/* Cover Letter */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <h3 className="text-[12.5px] font-semibold text-[#E2A06B]">
-                        Personalized Cover Letter
-                      </h3>
-                      <div className="flex items-center gap-3">
+                  {activeRecord.resumeSummary && (
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="text-[12.5px] font-semibold text-[#E2A06B]">
+                          Professional Resume Summary
+                        </h3>
                         <button
                           type="button"
                           onClick={() =>
-                            setIsEditingCoverLetter((prev) => !prev)
+                            handleCopy(activeRecord.resumeSummary, 'summary')
                           }
                           className="inline-flex items-center gap-1 text-[12px] font-medium text-[#A8A19A] hover:text-[#F5F3F0] transition-colors cursor-pointer"
                         >
-                          <PenLine className="w-3.5 h-3.5" />
-                          <span>{isEditingCoverLetter ? 'Done' : 'Edit'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCopy(activeRecord.coverLetter, 'letter')
-                          }
-                          className="inline-flex items-center gap-1 text-[12px] font-medium text-[#A8A19A] hover:text-[#F5F3F0] transition-colors cursor-pointer"
-                        >
-                          {copiedField === 'letter' ? (
+                          {copiedField === 'summary' ? (
                             <>
                               <Check className="w-3.5 h-3.5 text-[#4ADE80]" />
                               <span className="text-[#4ADE80]">Copied</span>
@@ -756,28 +885,152 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
                           )}
                         </button>
                       </div>
+                      <div className="rounded-xl border border-white/10 bg-[#0C0B0A] p-4 text-[13.5px] leading-[1.65] text-[#E6E1DB]">
+                        {activeRecord.resumeSummary}
+                      </div>
                     </div>
+                  )}
 
-                    {isEditingCoverLetter ? (
-                      <textarea
-                        rows={11}
-                        value={activeRecord.coverLetter}
-                        onChange={(e) => {
-                          const updated = {
-                            ...activeRecord,
-                            coverLetter: e.target.value,
-                          };
-                          setActiveRecord(updated);
-                          onUpdateRecord(updated);
-                        }}
-                        className="w-full rounded-xl border border-[#E2A06B]/60 bg-[#0C0B0A] p-4 text-[13.5px] leading-[1.7] text-[#F5F3F0] focus:outline-none focus:border-[#E2A06B]"
-                      />
-                    ) : (
-                      <div className="rounded-xl border border-white/10 bg-[#0C0B0A] p-5 text-[13.5px] leading-[1.7] text-[#E6E1DB] whitespace-pre-line">
-                        {activeRecord.coverLetter}
+                  {/* ATS-Optimized CV (from n8n workflow) */}
+                  {activeRecord.atsCvText && (
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="text-[12.5px] font-semibold text-[#E2A06B]">
+                          ATS-Optimized CV
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopy(activeRecord.atsCvText || '', 'ats_cv')
+                          }
+                          className="inline-flex items-center gap-1 text-[12px] font-medium text-[#A8A19A] hover:text-[#F5F3F0] transition-colors cursor-pointer"
+                        >
+                          {copiedField === 'ats_cv' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#4ADE80]" />
+                              <span className="text-[#4ADE80]">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#0C0B0A] p-5 text-[13px] leading-[1.7] text-[#E6E1DB] whitespace-pre-line">
+                        {activeRecord.atsCvText}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Cover Letter */}
+                  {activeRecord.coverLetter && (
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="text-[12.5px] font-semibold text-[#E2A06B]">
+                          Personalized Cover Letter
+                        </h3>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setIsEditingCoverLetter((prev) => !prev)
+                            }
+                            className="inline-flex items-center gap-1 text-[12px] font-medium text-[#A8A19A] hover:text-[#F5F3F0] transition-colors cursor-pointer"
+                          >
+                            <PenLine className="w-3.5 h-3.5" />
+                            <span>{isEditingCoverLetter ? 'Done' : 'Edit'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopy(activeRecord.coverLetter, 'letter')
+                            }
+                            className="inline-flex items-center gap-1 text-[12px] font-medium text-[#A8A19A] hover:text-[#F5F3F0] transition-colors cursor-pointer"
+                          >
+                            {copiedField === 'letter' ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-[#4ADE80]" />
+                                <span className="text-[#4ADE80]">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isEditingCoverLetter ? (
+                        <textarea
+                          rows={11}
+                          value={activeRecord.coverLetter}
+                          onChange={(e) => {
+                            const updated = {
+                              ...activeRecord,
+                              coverLetter: e.target.value,
+                            };
+                            setActiveRecord(updated);
+                            onUpdateRecord(updated);
+                          }}
+                          className="w-full rounded-xl border border-[#E2A06B]/60 bg-[#0C0B0A] p-4 text-[13.5px] leading-[1.7] text-[#F5F3F0] focus:outline-none focus:border-[#E2A06B]"
+                        />
+                      ) : (
+                        <div className="rounded-xl border border-white/10 bg-[#0C0B0A] p-5 text-[13.5px] leading-[1.7] text-[#E6E1DB] whitespace-pre-line">
+                          {activeRecord.coverLetter}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* ATS Analysis (from n8n workflow) */}
+                  {activeRecord.atsAnalysis !== undefined &&
+                    activeRecord.atsAnalysis !== null && (
+                      <div className="pt-4 border-t border-white/10">
+                        <h3 className="text-[12.5px] font-semibold text-[#E2A06B] mb-2.5">
+                          ATS Analysis
+                        </h3>
+                        {typeof activeRecord.atsAnalysis === 'string' ? (
+                          <div className="rounded-xl border border-white/10 bg-[#0C0B0A] p-4 text-[13px] leading-[1.65] text-[#D6D0C9] whitespace-pre-line">
+                            {activeRecord.atsAnalysis}
+                          </div>
+                        ) : Array.isArray(activeRecord.atsAnalysis) ? (
+                          <ul className="space-y-2">
+                            {activeRecord.atsAnalysis.map((item, idx) => (
+                              <li
+                                key={idx}
+                                className="flex items-start gap-2.5 text-[13px] text-[#A8A19A] leading-relaxed"
+                              >
+                                <CheckCircle2 className="w-4 h-4 text-[#E2A06B] shrink-0 mt-0.5" />
+                                <span>{String(item)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <div className="rounded-xl border border-white/10 bg-[#0C0B0A] p-4 space-y-2.5 text-[13px] text-[#D6D0C9]">
+                            {Object.entries(
+                              activeRecord.atsAnalysis as Record<string, unknown>
+                            ).map(([key, val]) => (
+                              <div key={key}>
+                                <span className="font-semibold text-[#F5F3F0] capitalize">
+                                  {key.replace(/_/g, ' ')}:{' '}
+                                </span>
+                                <span className="text-[#A8A19A]">
+                                  {Array.isArray(val)
+                                    ? val.join(', ')
+                                    : typeof val === 'object' && val !== null
+                                      ? JSON.stringify(val)
+                                      : String(val)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
-                  </div>
 
                   {/* Key Alignment Highlights */}
                   {activeRecord.keyHighlights.length > 0 && (
@@ -809,8 +1062,12 @@ export const ApplicationStudio: React.FC<ApplicationStudioProps> = ({
                   Your tailored documents will appear here
                 </h2>
                 <p className="mt-2 text-[13.5px] text-[#A8A19A] max-w-md mx-auto leading-relaxed">
-                  Upload your PDF or TXT resume and paste the job description on
-                  the left, or click <strong className="font-semibold text-[#F5F3F0]">Use sample</strong> to test shkk ai in seconds.
+                  Fill in your contact details, upload or paste your resume, and
+                  add the job description on the left—or click{' '}
+                  <strong className="font-semibold text-[#F5F3F0]">
+                    Use sample
+                  </strong>{' '}
+                  to test shkk ai in seconds.
                 </p>
               </div>
             )}

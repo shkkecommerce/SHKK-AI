@@ -7,6 +7,16 @@ export interface UploadedResumeFile {
   data: string; // base64 for PDF, or utf-8 text
 }
 
+export interface CandidateProfileFields {
+  fullName: string;
+  email: string;
+  phone: string;
+  location: string;
+  linkedin: string;
+  portfolio: string;
+  language: string;
+}
+
 export interface WebhookForwardResult {
   sent: boolean;
   status: number;
@@ -22,12 +32,20 @@ export interface GeneratedApplication {
   resumeSummary: string;
   coverLetter: string;
   keyHighlights: string[];
+  atsCvText?: string;
+  atsAnalysis?: unknown;
   webhookResult?: WebhookForwardResult;
 }
 
 export interface ApplicationRecord extends GeneratedApplication {
   id: string;
+  fullName?: string;
   email: string;
+  phone?: string;
+  location?: string;
+  linkedin?: string;
+  portfolio?: string;
+  language?: string;
   jobDescription: string;
   resumeFileName: string;
   tone: ToneOption;

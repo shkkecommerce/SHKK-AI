@@ -27,7 +27,12 @@ export function generateApplicationPdf(params: {
   targetRole: string;
   companyName?: string;
   email?: string;
-  resumeSummary: string;
+  phone?: string;
+  location?: string;
+  linkedin?: string;
+  portfolio?: string;
+  resumeSummary?: string;
+  atsCvText?: string;
   coverLetter: string;
 }): void {
   const doc = new jsPDF({
@@ -64,62 +69,117 @@ export function generateApplicationPdf(params: {
 
   doc.setTextColor(100, 95, 90);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   const subtitleParts = [
     params.targetRole,
     params.companyName ? params.companyName : null,
+    params.location ? params.location : null,
     params.email ? params.email : null,
+    params.phone ? params.phone : null,
   ].filter(Boolean);
-  doc.text(subtitleParts.join('  ·  '), marginX + 38, cursorY + 23);
+  const subtitleLines = doc.splitTextToSize(
+    subtitleParts.join('  ·  '),
+    maxLineWidth - 38
+  ) as string[];
+  doc.text(subtitleLines, marginX + 38, cursorY + 23);
 
-  cursorY += 42;
+  const linkParts = [params.linkedin, params.portfolio].filter(Boolean);
+  if (linkParts.length > 0) {
+    doc.setFontSize(8.5);
+    doc.text(
+      linkParts.join('  ·  '),
+      marginX + 38,
+      cursorY + 23 + subtitleLines.length * 12
+    );
+    cursorY += 12;
+  }
+
+  cursorY += 34 + Math.max(0, subtitleLines.length - 1) * 12;
   doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(1);
   doc.line(marginX, cursorY, pageWidth - marginX, cursorY);
   cursorY += 26;
 
-  // Section 1: Tailored Resume Summary
-  doc.setTextColor(140, 82, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text('PROFESSIONAL RESUME SUMMARY', marginX, cursorY);
-  cursorY += 16;
+  // Optional Section 1: Tailored Resume Summary
+  if (params.resumeSummary?.trim()) {
+    doc.setTextColor(140, 82, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('PROFESSIONAL RESUME SUMMARY', marginX, cursorY);
+    cursorY += 16;
 
-  doc.setTextColor(24, 22, 20);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10.5);
-  const summaryLines = doc.splitTextToSize(params.resumeSummary.trim(), maxLineWidth) as string[];
-  for (const line of summaryLines) {
-    ensureSpace(16);
-    doc.text(line, marginX, cursorY);
-    cursorY += 15;
-  }
-
-  cursorY += 18;
-  doc.setDrawColor(226, 232, 240);
-  doc.line(marginX, cursorY, pageWidth - marginX, cursorY);
-  cursorY += 26;
-
-  // Section 2: Personalized Cover Letter
-  doc.setTextColor(140, 82, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text('PERSONALIZED COVER LETTER', marginX, cursorY);
-  cursorY += 18;
-
-  doc.setTextColor(24, 22, 20);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10.5);
-
-  const paragraphs = params.coverLetter.trim().split(/\n\s*\n/);
-  for (const paragraph of paragraphs) {
-    const lines = doc.splitTextToSize(paragraph.trim(), maxLineWidth) as string[];
-    for (const line of lines) {
+    doc.setTextColor(24, 22, 20);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10.5);
+    const summaryLines = doc.splitTextToSize(
+      params.resumeSummary.trim(),
+      maxLineWidth
+    ) as string[];
+    for (const line of summaryLines) {
       ensureSpace(16);
       doc.text(line, marginX, cursorY);
       cursorY += 15;
     }
-    cursorY += 9;
+
+    cursorY += 18;
+    doc.setDrawColor(226, 232, 240);
+    doc.line(marginX, cursorY, pageWidth - marginX, cursorY);
+    cursorY += 26;
+  }
+
+  // Optional Section 2: ATS CV Text
+  if (params.atsCvText?.trim()) {
+    ensureSpace(36);
+    doc.setTextColor(140, 82, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('ATS-OPTIMIZED CV', marginX, cursorY);
+    cursorY += 18;
+
+    doc.setTextColor(24, 22, 20);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+
+    const cvParagraphs = params.atsCvText.trim().split(/\n\s*\n/);
+    for (const paragraph of cvParagraphs) {
+      const lines = doc.splitTextToSize(paragraph.trim(), maxLineWidth) as string[];
+      for (const line of lines) {
+        ensureSpace(15);
+        doc.text(line, marginX, cursorY);
+        cursorY += 14;
+      }
+      cursorY += 8;
+    }
+
+    cursorY += 12;
+    doc.setDrawColor(226, 232, 240);
+    doc.line(marginX, cursorY, pageWidth - marginX, cursorY);
+    cursorY += 26;
+  }
+
+  // Cover Letter
+  if (params.coverLetter?.trim()) {
+    ensureSpace(36);
+    doc.setTextColor(140, 82, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('PERSONALIZED COVER LETTER', marginX, cursorY);
+    cursorY += 18;
+
+    doc.setTextColor(24, 22, 20);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10.5);
+
+    const paragraphs = params.coverLetter.trim().split(/\n\s*\n/);
+    for (const paragraph of paragraphs) {
+      const lines = doc.splitTextToSize(paragraph.trim(), maxLineWidth) as string[];
+      for (const line of lines) {
+        ensureSpace(16);
+        doc.text(line, marginX, cursorY);
+        cursorY += 15;
+      }
+      cursorY += 9;
+    }
   }
 
   const safeRole = (params.targetRole || 'Tailored')

@@ -1,13 +1,19 @@
 import { UploadedResumeFile, WebhookForwardResult } from '../types';
 
 export const N8N_WEBHOOK_URL =
-  'https://n8n.hablu-programmer.com/webhook-test/cv';
+  'https://n8n.hablu-programmer.com/webhook-test/shkk-cv-generator';
 
 export interface WebhookTriggerParams {
   event: 'cv_uploaded' | 'feature_clicked' | 'application_submitted';
   feature?: string;
   section?: string;
+  fullName?: string;
   email?: string;
+  phone?: string;
+  location?: string;
+  linkedin?: string;
+  portfolio?: string;
+  language?: string;
   jobDescription?: string;
   resumeText?: string;
   resumeFile?: UploadedResumeFile;
@@ -23,15 +29,40 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
   return new Blob([new Uint8Array(byteNumbers)], { type: mimeType });
 }
 
+function buildJsonPayload(params: WebhookTriggerParams): Record<string, unknown> {
+  return {
+    resume_text: params.resumeText ?? '',
+    job_description: params.jobDescription ?? '',
+    full_name: params.fullName ?? '',
+    email: params.email ?? '',
+    phone: params.phone ?? '',
+    location: params.location ?? '',
+    linkedin: params.linkedin ?? '',
+    portfolio: params.portfolio ?? '',
+    language: params.language ?? 'English',
+    event: params.event,
+    feature: params.feature ?? '',
+    section: params.section ?? '',
+    tone: params.tone ?? 'professional',
+    timestamp: new Date().toISOString(),
+  };
+}
+
 function buildWebhookFormData(params: WebhookTriggerParams): FormData {
   const formData = new FormData();
+  formData.append('resume_text', params.resumeText ?? '');
+  formData.append('job_description', params.jobDescription ?? '');
+  formData.append('full_name', params.fullName ?? '');
+  formData.append('email', params.email ?? '');
+  formData.append('phone', params.phone ?? '');
+  formData.append('location', params.location ?? '');
+  formData.append('linkedin', params.linkedin ?? '');
+  formData.append('portfolio', params.portfolio ?? '');
+  formData.append('language', params.language ?? 'English');
   formData.append('event', params.event);
   formData.append('timestamp', new Date().toISOString());
   if (params.feature) formData.append('feature', params.feature);
   if (params.section) formData.append('section', params.section);
-  if (params.email) formData.append('email', params.email);
-  if (params.jobDescription) formData.append('jobDescription', params.jobDescription);
-  if (params.resumeText) formData.append('resumeText', params.resumeText);
   if (params.tone) formData.append('tone', params.tone);
 
   if (params.resumeFile?.data) {
@@ -47,16 +78,101 @@ function buildWebhookFormData(params: WebhookTriggerParams): FormData {
   return formData;
 }
 
+export interface ParsedN8nResult {
+  candidateName?: string;
+  targetRole?: string;
+  companyName?: string;
+  resumeSummary?: string;
+  coverLetter?: string;
+  atsCvText?: string;
+  atsAnalysis?: unknown;
+  keyHighlights?: string[];
+}
+
+export function extractN8nCvResponse(data: unknown): ParsedN8nResult | null {
+  const root = Array.isArray(data) ? data[0] : data;
+  if (typeof root !== 'object' || root === null) return null;
+  const obj = root as Record<string, unknown>;
+
+  // Support { success: true, data: { ats_cv_text, cover_letter, ats_analysis } }
+  const payload =
+    obj.success === true && typeof obj.data === 'object' && obj.data !== null
+      ? (obj.data as Record<string, unknown>)
+      : typeof obj.output === 'object' && obj.output !== null
+        ? (obj.output as Record<string, unknown>)
+        : obj;
+
+  const atsCvText =
+    typeof payload.ats_cv_text === 'string' ? payload.ats_cv_text : undefined;
+  const coverLetter =
+    typeof payload.cover_letter === 'string'
+      ? payload.cover_letter
+      : typeof payload.coverLetter === 'string'
+        ? payload.coverLetter
+        : undefined;
+  const resumeSummary =
+    typeof payload.resume_summary === 'string'
+      ? payload.resume_summary
+      : typeof payload.resumeSummary === 'string'
+        ? payload.resumeSummary
+        : undefined;
+  const atsAnalysis =
+    payload.ats_analysis !== undefined
+      ? payload.ats_analysis
+      : payload.atsAnalysis;
+
+  if (!atsCvText && !coverLetter && !resumeSummary) {
+    return null;
+  }
+
+  return {
+    candidateName:
+      typeof payload.full_name === 'string'
+        ? payload.full_name
+        : typeof payload.candidateName === 'string'
+          ? payload.candidateName
+          : undefined,
+    targetRole:
+      typeof payload.target_role === 'string'
+        ? payload.target_role
+        : typeof payload.targetRole === 'string'
+          ? payload.targetRole
+          : undefined,
+    companyName:
+      typeof payload.company_name === 'string'
+        ? payload.company_name
+        : typeof payload.companyName === 'string'
+          ? payload.companyName
+          : undefined,
+    resumeSummary,
+    coverLetter,
+    atsCvText,
+    atsAnalysis,
+    keyHighlights: Array.isArray(payload.keyHighlights)
+      ? payload.keyHighlights.filter((x): x is string => typeof x === 'string')
+      : undefined,
+  };
+}
+
 export async function sendDirectToN8n(
   params: WebhookTriggerParams
 ): Promise<WebhookForwardResult> {
-  const formData = buildWebhookFormData(params);
+  const useJson = !params.resumeFile?.data || Boolean(params.resumeText?.trim());
 
   try {
-    const res = await fetch(N8N_WEBHOOK_URL, {
-      method: 'POST',
-      body: formData,
-    });
+    const res = await fetch(
+      N8N_WEBHOOK_URL,
+      useJson
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(buildJsonPayload(params)),
+          }
+        : {
+            method: 'POST',
+            body: buildWebhookFormData(params),
+          }
+    );
 
     const rawText = await res.text();
     let parsed: unknown = rawText;
@@ -86,7 +202,6 @@ export async function sendDirectToN8n(
       data: parsed,
     };
   } catch {
-    // CORS prevented reading response — send via no-cors simple FormData POST
     try {
       await fetch(N8N_WEBHOOK_URL, {
         method: 'POST',
@@ -121,9 +236,15 @@ export async function triggerWebhookEvent(
         event: params.event,
         feature: params.feature,
         section: params.section,
-        email: params.email,
-        jobDescription: params.jobDescription,
-        resumeText: params.resumeText,
+        resume_text: params.resumeText ?? '',
+        job_description: params.jobDescription ?? '',
+        full_name: params.fullName ?? '',
+        email: params.email ?? '',
+        phone: params.phone ?? '',
+        location: params.location ?? '',
+        linkedin: params.linkedin ?? '',
+        portfolio: params.portfolio ?? '',
+        language: params.language ?? 'English',
         tone: params.tone,
         resumeFile: params.resumeFile
           ? {
@@ -143,7 +264,6 @@ export async function triggerWebhookEvent(
       parsed = null;
     }
 
-    // If /api/webhook/event is 404 or returned non-JSON (static host), fall back directly to n8n
     if (res.status === 404 || !parsed) {
       return await sendDirectToN8n(params);
     }
